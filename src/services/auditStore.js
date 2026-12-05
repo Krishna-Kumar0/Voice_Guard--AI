@@ -76,6 +76,7 @@ export function createAuditStore({
 
   let writeQueue = Promise.resolve();
   let initialized = false;
+  let persistedLineCount = 0;
 
   function pruneExpiredIdempotency(nowMs = Date.now()) {
     for (const [key, entry] of idempotencyRecords.entries()) {
@@ -108,7 +109,19 @@ export function createAuditStore({
     writeQueue = writeQueue
       .then(async () => {
         await fsPromises.mkdir(path.dirname(persistPath), { recursive: true });
-        await fsPromises.appendFile(persistPath, line, 'utf8');
+        persistedLineCount += 1;
+        if (persistedLineCount >= maxRecords * 2) {
+          // Compact JSONL log atomically to keep disk usage bounded to <= 2 * maxRecords
+          const tmpPath = `${persistPath}.${process.pid}.tmp`;
+          const compacted = Array.from(reportsByAuditId.values())
+            .map((r) => JSON.stringify(r))
+            .join('\n');
+          await fsPromises.writeFile(tmpPath, compacted ? `${compacted}\n` : '', 'utf8');
+          await fsPromises.rename(tmpPath, persistPath);
+          persistedLineCount = reportsByAuditId.size;
+        } else {
+          await fsPromises.appendFile(persistPath, line, 'utf8');
+        }
       })
       .catch((error) => {
         logger.error('Failed to persist audit report line', {
@@ -128,7 +141,15 @@ export function createAuditStore({
       return;
     }
 
-    const raw = fs.readFileSync(persistPath, 'utf8');
+    let raw;
+    try {
+      raw = fs.readFileSync(persistPath, 'utf8');
+    } catch (error) {
+      logger.error('Failed to read JSONL audit store on startup; continuing with empty in-memory store', {
+        errorMessage: error.message,
+      });
+      return;
+    }
     const lines = raw.split(/\r?\n/);
     let recovered = 0;
     let skippedMalformed = 0;
@@ -143,6 +164,7 @@ export function createAuditStore({
           evictOldestIfFull();
           reportsByAuditId.set(parsed.auditId, parsed);
           recovered += 1;
+          persistedLineCount += 1;
         } else {
           skippedMalformed += 1;
         }

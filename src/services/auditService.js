@@ -34,6 +34,7 @@ export function createAuditService({
   const loadedCatalogue = policyCatalogue || loadPolicyCatalogue();
   const schemaOptions = {
     maxTranscriptTurns: config.MAX_TRANSCRIPT_TURNS,
+    maxCallEvents: config.MAX_CALL_EVENTS,
     maxTurnLength: config.MAX_TURN_LENGTH,
   };
 
@@ -104,7 +105,15 @@ export function createAuditService({
       try {
         const report = await batchProcessor.submit(async ({ queueWaitMs }) => {
           const auditReport = await auditRunner(validatedCall, trustedOptions);
-          await auditStore.saveReport(auditReport, { keys, payloadHash });
+          // Do not cache incomplete live audits so callers can retry after transient Gemini failures
+          const isIncompleteLiveAudit =
+            auditReport.evaluationMode === 'live' &&
+            (auditReport.evaluationCoverage?.semanticEvaluation === 'FAILED' ||
+              (auditReport.processingErrors?.length || 0) > 0);
+          await auditStore.saveReport(auditReport, {
+            keys: isIncompleteLiveAudit ? [] : keys,
+            payloadHash: isIncompleteLiveAudit ? null : payloadHash,
+          });
           metricsService.recordCompletedAudit(auditReport, {
             queueWaitMs,
             requestDurationMs: Number((performance.now() - requestStart).toFixed(3)),

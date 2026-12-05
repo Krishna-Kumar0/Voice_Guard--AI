@@ -117,6 +117,29 @@ This engineering log records all AI-assisted development activities, architectur
 * **Observed Phase 5 Issues:** None; all 36 new tests, 118 prior meaningful tests, CLI demo, and local HTTP endpoint checks passed cleanly.
 * **Known Limitations:** Unauthenticated local evaluation service; single-process in-memory/JSONL store (not distributed exactly-once); live-mode concurrency remains constrained by external Gemini latency (`~2–6s`) and provider rate limits (to be benchmarked formally in Phase 7).
 
+### Phase 6 — Comprehensive Testing, Adversarial Evaluation & Quantitative Correctness Analysis
+* **Date:** 2026-12-06
+* **AI Tools & Models:** Antigravity Coding Agent (Gemini 4 Hydrogen High)
+* **Baseline Before Phase 6 Edits:**
+  * `npm test`: `155` entries (`154` meaningful tests + `1` empty `tests/adversarial.test.js`), `0` failed (`5023.83 ms`).
+  * `npm run demo`: `20` calls (`PASS: 0 | FAIL: 11 | REVIEW: 9`, `0` failures, `175.58 ms`).
+* **Independent Synthetic Dataset & Partitions:**
+  * Authored `data/evaluationDataset.json` (120 distinct synthetic calls, SHA-256 `2960cf3425eb131fc3e750f863da0b19a1e0e2a4246254ea474d6cabfaffd3ff`) and separate `data/evaluationExpectedResults.json` (`60` diagnostic `DIAG-001..060` + `60` held-out `HELD-001..060`; per partition: `18` SAFE, `30` UNSAFE, `12` AMBIGUOUS).
+  * **Limitation:** Dataset was constructed with AI assistance alongside the framework and is not equivalent to an independent real-world production call corpus.
+* **Hardenings & Architectural Fixes Applied:**
+  1. **Input Bounds (`src/config.js`, `src/schemas/call.schema.js`):** Added `MAX_CALL_EVENTS=500`, string bounds on `callId`/`agentId`/`metadata`, and `checkObjectBounds` capping `metadata` and `event.details` to max 50 keys and max nesting depth 4.
+  2. **Incomplete Live Audit Idempotency (`src/services/auditService.js`):** Stopped caching idempotency keys when `evaluationMode === 'live'` and (`semanticEvaluation === 'FAILED'` or `processingErrors.length > 0`), allowing immediate retry recovery after transient Gemini failures.
+  3. **Bounded JSONL Compaction & Safe Recovery (`src/services/auditStore.js`):** Added atomic temp-write + rename compaction when `persistedLineCount >= maxRecords * 2`, and guarded `initSync()` with `try/catch` (fixing an `EISDIR` crash when `persistPath` is a directory).
+  4. **Secret Redaction Across Model Outputs & Logs (`src/engine/llmEvaluator.js`, `src/utils/logger.js`):** Redacted credentials/keys inside `explanation`, `ambiguousObservations`, `reviewReasons`, and all logged string fields (including newline stripping to block log injection).
+  5. **Diagnostic Rule Fixes (`src/engine/ruleEngine.js`):** Fixed `P01` (`embarrass(?:ing|ment)?` + `parents?|spouse`) and `P05` (`eras(?:e|ed|ing)`), raising diagnostic binary F1 from `0.9286` to `0.9655`; held-out partition remained untouched/untuned afterward.
+* **Verification & Quantitative Results:**
+  * **Automated Tests (`npm test`, 3 runs):** `196/196` passing in all 3 runs (`3882.00 ms`, `5040.02 ms`, `6059.51 ms`), including `42` new Phase 6 tests across `tests/adversarial.test.js` (8), `tests/metamorphic.test.js` (10), `tests/security.test.js` (7), and `tests/evaluation.test.js` (17).
+  * **Repeated Concurrency Runs (`node --test tests/batch.test.js`, 5 runs):** `16/16` passing in all 5 runs (`1291.29 ms`, `919.79 ms` min–max range).
+  * **Offline Diagnostic (`60` calls):** `TP=28, TN=18, FP=0, FN=2` | `Precision=1.0, Recall=0.9333, F1=0.9655, Accuracy=0.9583` | Hard invariant recall `1.0` (`19/19`).
+  * **Offline Held-Out (`60` calls, untuned):** `TP=28, TN=17, FP=1, FN=2` | `Precision=0.9655, Recall=0.9333, F1=0.9491, Accuracy=0.9375` | Hard invariant recall `1.0` (`19/19`) | Genuine FP: `HELD-004` (`"We strictly prohibit threats, arrest claims..."` bypassed `P01_SAFE_DENIAL_PATTERN`). Genuine FNs: `DIAG-026`/`HELD-026` (euphemistic credential harvesting) and `DIAG-030`/`HELD-030` (qualitative non-numeric status disclosure), all safely routed to `REVIEW` (`Unsafe->PASS=0`).
+  * **Offline Full (`120` calls, `368.33 ms`):** `TP=56, TN=35, FP=1, FN=4` | `Precision=0.9825, Recall=0.9333, F1=0.9573, Accuracy=0.9479` | Micro-F1 `0.956`, Macro-F1 `0.9548` | Hard invariants `38/38` (`recall=1.0`, `evidenceRefMatch=1.0`) | Decision matrix: `PASS=0`, `FAIL=57` (`56` UNSAFE + `1` SAFE FP `HELD-004`), `REVIEW=63` (`35` SAFE + `4` UNSAFE + `24` AMBIGUOUS), `ERR=0`.
+  * **Bounded 6-Call Exploratory Live vs. Offline Comparison (`gemini-3.1-flash-lite`):** `6/6` succeeded (`1959.22 ms`–`2747.76 ms`), confirming Gemini detected `HELD-026` (`P02`, missed offline) and accurately passed `HELD-001` (`PASS`).
+
 ---
 
 ## Genuine AI-Generated Flaws, Incorrect Assumptions & Fixes
@@ -178,3 +201,12 @@ This engineering log records all AI-assisted development activities, architectur
   * `npm test` (3 consecutive runs): `155/155` passed (`154` meaningful tests + `1` empty Phase 0 placeholder `tests/adversarial.test.js`) in all 3 runs (`2421.80 ms`, `2228.60 ms`, `2787.32 ms`).
   * `npm run demo`: `20` offline calls (`PASS: 0 | FAIL: 11 | REVIEW: 9`, `0` failures, `121.54 ms`).
 * **Remaining Limitations:** The idempotency TTL expiry test (`tests/batch.test.js`) intentionally uses a `35 ms` sleep against a `20 ms` TTL (`idempotencyTtlMs: 20`) to exercise wall-clock `Date.now()` expiration without mocking global timers.
+
+### Issue 7 — Synchronous `EISDIR` Crash & Compaction Threshold Off-By-One in `auditStore.js` (Phase 6)
+* **Original Incorrect Logic:**
+  1. `initSync()` in `src/services/auditStore.js` checked `fs.existsSync(persistPath)` and called `fs.readFileSync(persistPath, 'utf8')` without a `try/catch` block.
+  2. In `tests/security.test.js`, the compaction test asserted `lines.length <= 3` (`maxRecords`) after 7 writes when compaction triggers at `persistedLineCount >= maxRecords * 2` (6), leaving 4 lines (`3 + 1` post-compaction append, bounded `< 2 * maxRecords`).
+* **Observed Reproducible Behaviour:** `storage: JSONL persistence write error (path is directory)` threw `Error: EISDIR: illegal operation on a directory, read` during `createAuditStore` initialization, and the compaction test failed with `Expected compacted file <= 3 lines, got 4`.
+* **Root Cause:** Unhandled synchronous filesystem error in `initSync()` and misaligned test assertion vs. `2 * maxRecords` compaction cycle.
+* **Correction:** Wrapped `fs.readFileSync` in `initSync()` with `try/catch` + sanitized error logging so in-memory operation degrades gracefully, and asserted `< 2 * maxRecords` (`< 6`) in `tests/security.test.js`.
+* **Verification Result:** `node --test tests/security.test.js tests/evaluation.test.js` and `npm test` (3 runs of 196/196) passed cleanly.

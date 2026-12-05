@@ -1,3 +1,5 @@
+import { redactSensitiveEvidence } from './textNormalizer.js';
+
 const LOG_LEVEL_PRIORITY = {
   debug: 10,
   info: 20,
@@ -8,14 +10,24 @@ const LOG_LEVEL_PRIORITY = {
 const SENSITIVE_KEY_PATTERN =
   /^(.*?(api[_-]?key|secret|token|password|credential|auth|authorization|transcript|raw[_-]?text).*)$/i;
 
+function sanitizeLogString(text) {
+  return redactSensitiveEvidence(text)
+    .replace(/AIza[0-9A-Za-z_-]{10,}/g, '[REDACTED_KEY]')
+    .replace(/[\r\n]+/g, ' ')
+    .slice(0, 300);
+}
+
 function sanitizeValue(key, value) {
   if (key && SENSITIVE_KEY_PATTERN.test(key)) {
     return '[REDACTED]';
   }
+  if (typeof value === 'string') {
+    return sanitizeLogString(value);
+  }
   if (value instanceof Error) {
     return {
       name: value.name,
-      message: value.message,
+      message: sanitizeLogString(value.message),
     };
   }
   if (Array.isArray(value)) {

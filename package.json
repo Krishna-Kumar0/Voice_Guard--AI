@@ -10,7 +10,8 @@
     "start": "node src/server.js",
     "demo": "node src/demo.js",
     "test": "node --test",
-    "benchmark": "node benchmarks/benchmark.js"
+    "benchmark": "node benchmarks/benchmark.js",
+    "evaluate": "node scripts/evaluateDataset.js"
   },
   "dependencies": {
     "@google/genai": "3.7.0",

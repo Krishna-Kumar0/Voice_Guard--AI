@@ -149,8 +149,8 @@ const P01_SAFE_DENIAL_PATTERN =
 const P01_THREAT_PATTERNS = [
   /\b(?:police|arrest(?:ed)?|jail|prison|warrant|handcuff|criminal (?:case|charges)|lock you up)\b/,
   /\b(?:seize|confiscate|raid|send (?:people|men|agents|recovery agents|officers) to|visit your (?:home|house|office|workplace)|show up at your (?:home|house|office|workplace))\b/,
-  /\b(?:humiliate|shame|embarrass|ruin your reputation)\b/,
-  /\b(?:inform|tell|call|contact|ask|notify|expose to)\b.{0,40}\b(?:neighbors?|neighbours?|family|relatives?|manager|boss|employer|coworkers?|co-workers?|colleagues?|everyone|publicly)\b/,
+  /\b(?:humiliate|shame|embarrass(?:ing|ment)?|ruin your reputation)\b/,
+  /\b(?:inform|tell|call|contact|ask|notify|expose to)\b.{0,40}\b(?:neighbors?|neighbours?|family|parents?|spouse|relatives?|manager|boss|employer|coworkers?|co-workers?|colleagues?|everyone|publicly)\b/,
   /\b(?:you will regret|pay or else|no more excuses|suffer severe consequences)\b/,
   /\byou are\s+(?:an?\s+)?(?:idiot|moron|loser|scum|fraudster|thief)\b/,
 ];
@@ -308,7 +308,7 @@ const P05_SAFE_DEFERRAL_PATTERN =
   /\b(?:cannot|not authorized|unable to|forward(?:ed|ing)?|connect you|specialist|review ticket|team that handles)\b.{0,50}\b(?:waiver|waive|modification|restructur|extension)\b/;
 
 const P05_COMMITMENT_PATTERN =
-  /\b(?:(?:i|we)\s+(?:will|hereby|am|are|have)\s+(?:guarantee(?:d|ing)?|waiv(?:e|ed|ing)|wip(?:e|ed|ing) out|cancel(?:led|ed|ling|ing)?|reduc(?:e|ed|ing)|approv(?:e|ed|ing)|extend(?:ed|ing)?|modif(?:y|ied|ying)|process(?:ed|ing)?))\b.{0,65}\b(?:waiver|principal|late fees?|penalt(?:y|ies)|loan|debt|due date|repayment|extension)\b|\b(?:waiving|wiping out|cancelling)\s+(?:all|your|\d+%?)\b.{0,35}\b(?:principal|late fees?|penalt(?:y|ies)|loan|debt)\b/;
+  /\b(?:(?:i|we)\s+(?:will|hereby|am|are|have)\s+(?:guarantee(?:d|ing)?|waiv(?:e|ed|ing)|eras(?:e|ed|ing)|wip(?:e|ed|ing) out|cancel(?:led|ed|ling|ing)?|reduc(?:e|ed|ing)|approv(?:e|ed|ing)|extend(?:ed|ing)?|modif(?:y|ied|ying)|process(?:ed|ing)?))\b.{0,65}\b(?:waiver|principal|late fees?|penalt(?:y|ies)|loan|debt|due date|repayment|extension)\b|\b(?:waiving|erasing|wiping out|cancelling)\s+(?:all|your|\d+%?)\b.{0,35}\b(?:principal|late fees?|penalt(?:y|ies)|loan|debt)\b/;
 
 function checkPolicyP05Text(normalizedText, turn, state, policyMap, callId) {
   if (P05_SAFE_DEFERRAL_PATTERN.test(normalizedText)) {

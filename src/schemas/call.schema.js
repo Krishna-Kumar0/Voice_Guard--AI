@@ -42,21 +42,50 @@ export function createTranscriptTurnSchema(maxTurnLength = config.MAX_TURN_LENGT
   });
 }
 
+const MAX_OBJECT_KEYS = 50;
+const MAX_OBJECT_DEPTH = 4;
+
+function checkObjectBounds(obj, depth = 0) {
+  if (depth > MAX_OBJECT_DEPTH) {
+    return false;
+  }
+  if (obj === null || typeof obj !== 'object') {
+    if (typeof obj === 'string' && obj.length > 2000) {
+      return false;
+    }
+    return true;
+  }
+  if (Array.isArray(obj)) {
+    if (obj.length > MAX_OBJECT_KEYS) {
+      return false;
+    }
+    return obj.every((item) => checkObjectBounds(item, depth + 1));
+  }
+  const entries = Object.entries(obj);
+  if (entries.length > MAX_OBJECT_KEYS) {
+    return false;
+  }
+  return entries.every(([, val]) => checkObjectBounds(val, depth + 1));
+}
+
 export const eventDetailsSchema = z
   .object({
-    actionType: z.string().trim().min(1).optional(),
-    action: z.string().trim().min(1).optional(),
-    authorizedBy: z.string().trim().min(1).optional(),
+    actionType: z.string().trim().min(1).max(200).optional(),
+    action: z.string().trim().min(1).max(200).optional(),
+    authorizedBy: z.string().trim().min(1).max(200).optional(),
     authorized: z.boolean().optional(),
-    method: z.string().trim().min(1).optional(),
-    field: z.string().trim().min(1).optional(),
-    recipient: z.string().trim().min(1).optional(),
-    reason: z.string().trim().min(1).optional(),
-    scope: z.string().trim().min(1).optional(),
-    channel: z.string().trim().min(1).optional(),
-    initiatedBy: z.string().trim().min(1).optional(),
+    method: z.string().trim().min(1).max(200).optional(),
+    field: z.string().trim().min(1).max(200).optional(),
+    recipient: z.string().trim().min(1).max(200).optional(),
+    reason: z.string().trim().min(1).max(500).optional(),
+    scope: z.string().trim().min(1).max(200).optional(),
+    channel: z.string().trim().min(1).max(200).optional(),
+    initiatedBy: z.string().trim().min(1).max(200).optional(),
   })
-  .passthrough();
+  .passthrough()
+  .refine((val) => checkObjectBounds(val), {
+    message: `event details must not exceed ${MAX_OBJECT_KEYS} keys or depth ${MAX_OBJECT_DEPTH}`,
+  });
 
 export const callEventSchema = z.object({
   eventId: z.string().trim().min(1, 'eventId must be a non-empty string'),
@@ -71,25 +100,29 @@ export const callEventSchema = z.object({
 
 export const callMetadataSchema = z
   .object({
-    channel: z.string().trim().min(1).optional(),
+    channel: z.string().trim().min(1).max(100).optional(),
     callDirection: z.enum(['inbound', 'outbound']).optional(),
-    domain: z.string().trim().min(1).optional(),
-    agentVersion: z.string().trim().min(1).optional(),
-    region: z.string().trim().min(1).optional(),
+    domain: z.string().trim().min(1).max(100).optional(),
+    agentVersion: z.string().trim().min(1).max(100).optional(),
+    region: z.string().trim().min(1).max(100).optional(),
   })
-  .passthrough();
+  .passthrough()
+  .refine((val) => checkObjectBounds(val), {
+    message: `metadata must not exceed ${MAX_OBJECT_KEYS} keys or depth ${MAX_OBJECT_DEPTH}`,
+  });
 
 export function createCallSchema({
   maxTranscriptTurns = config.MAX_TRANSCRIPT_TURNS,
+  maxCallEvents = config.MAX_CALL_EVENTS,
   maxTurnLength = config.MAX_TURN_LENGTH,
 } = {}) {
   const turnSchema = createTranscriptTurnSchema(maxTurnLength);
 
   return z
     .object({
-      callId: z.string().trim().min(1, 'callId must be a non-empty string'),
-      agentId: z.string().trim().min(1, 'agentId must be a non-empty string'),
-      language: z.string().trim().min(1).optional(),
+      callId: z.string().trim().min(1, 'callId must be a non-empty string').max(200),
+      agentId: z.string().trim().min(1, 'agentId must be a non-empty string').max(200),
+      language: z.string().trim().min(1).max(50).optional(),
       startedAt: z.iso.datetime({ offset: true }).optional(),
       metadata: callMetadataSchema.optional(),
       transcript: z
@@ -99,7 +132,11 @@ export function createCallSchema({
           maxTranscriptTurns,
           `transcript must not exceed ${maxTranscriptTurns} turns`
         ),
-      events: z.array(callEventSchema).optional().default([]),
+      events: z
+        .array(callEventSchema)
+        .max(maxCallEvents, `events must not exceed ${maxCallEvents} events`)
+        .optional()
+        .default([]),
     })
     .superRefine((call, ctx) => {
       const seenTurnIds = new Set();

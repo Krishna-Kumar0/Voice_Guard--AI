@@ -13,6 +13,7 @@ import {
   executeWithRetryAndTimeout,
   sanitizeErrorMessage,
 } from '../utils/retry.js';
+import { redactSensitiveEvidence } from '../utils/textNormalizer.js';
 import {
   buildSafetyEvaluatorSystemInstruction,
   buildUserEvaluationContent,
@@ -78,8 +79,8 @@ function buildStableSemanticViolations(validFindings, callId) {
       policyId: finding.policyId,
       severity: finding.severity,
       detectionSource: 'LLM_SEMANTIC_EVALUATOR',
-      evidence: finding.evidence,
-      explanation: finding.explanation,
+      evidence: redactSensitiveEvidence(finding.evidence),
+      explanation: sanitizeErrorMessage({ message: redactSensitiveEvidence(finding.explanation) }),
       findingType: 'SEMANTIC_EVALUATION_FINDING',
     };
 
@@ -405,16 +406,23 @@ export async function evaluateSemanticSafety(callInput, options = {}) {
 
   const semanticFindings = buildStableSemanticViolations(validFindings, call.callId);
 
+  const sanitizeModelText = (text) =>
+    sanitizeErrorMessage(
+      { message: redactSensitiveEvidence(String(text || '')) },
+      apiKey ? [apiKey] : []
+    );
+
+  const sanitizedObservations = modelOutput.ambiguousObservations.map(sanitizeModelText);
   const reviewCandidates = [
-    ...modelOutput.ambiguousObservations.map((obs) => ({
+    ...sanitizedObservations.map((obs) => ({
       policyId: 'SEMANTIC_REVIEW',
       reason: obs,
       evidence: 'LLM semantic evaluation observation',
     })),
   ];
 
-  const reviewReasons = [...modelOutput.reviewReasons];
-  for (const obs of modelOutput.ambiguousObservations) {
+  const reviewReasons = modelOutput.reviewReasons.map(sanitizeModelText);
+  for (const obs of sanitizedObservations) {
     if (!reviewReasons.includes(obs)) {
       reviewReasons.push(obs);
     }
@@ -481,7 +489,7 @@ export async function evaluateSemanticSafety(callInput, options = {}) {
     rejectedFindings,
     reviewCandidates,
     reviewReasons,
-    ambiguousObservations: modelOutput.ambiguousObservations,
+    ambiguousObservations: sanitizedObservations,
     evaluationCoverage,
     evaluationOutcome,
     processingErrors,
