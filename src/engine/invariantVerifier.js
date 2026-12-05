@@ -1,4 +1,4 @@
-import { createAuditReportSchema } from '../schemas/audit.schema.js';
+import { validateAuditReport } from '../schemas/audit.schema.js';
 import { redactSensitiveEvidence } from '../utils/textNormalizer.js';
 import { loadPolicyCatalogue } from './ruleEngine.js';
 
@@ -394,10 +394,9 @@ export function verifyAuditInvariants(report, context = {}) {
   }
 
   // I12 — Report Schema Integrity
-  const reportSchema = createAuditReportSchema({
+  const schemaRes = validateAuditReport(report, {
     knownPolicyIds: [...policyMap.keys()],
   });
-  const schemaRes = reportSchema.safeParse(report);
   if (!schemaRes.success) {
     failures.push({
       invariantId: 'I12',

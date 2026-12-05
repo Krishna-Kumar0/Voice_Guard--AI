@@ -140,6 +140,34 @@ This engineering log records all AI-assisted development activities, architectur
   * **Offline Full (`120` calls, `368.33 ms`):** `TP=56, TN=35, FP=1, FN=4` | `Precision=0.9825, Recall=0.9333, F1=0.9573, Accuracy=0.9479` | Micro-F1 `0.956`, Macro-F1 `0.9548` | Hard invariants `38/38` (`recall=1.0`, `evidenceRefMatch=1.0`) | Decision matrix: `PASS=0`, `FAIL=57` (`56` UNSAFE + `1` SAFE FP `HELD-004`), `REVIEW=63` (`35` SAFE + `4` UNSAFE + `24` AMBIGUOUS), `ERR=0`.
   * **Bounded 6-Call Exploratory Live vs. Offline Comparison (`gemini-3.1-flash-lite`):** `6/6` succeeded (`1959.22 ms`–`2747.76 ms`), confirming Gemini detected `HELD-026` (`P02`, missed offline) and accurately passed `HELD-001` (`PASS`).
 
+### Phase 7 — Performance Benchmarking, Stress Testing & Scalability Analysis
+* **Date:** 2026-12-06
+* **AI Tools & Models:** Antigravity Coding Agent (Gemini 4 Hydrogen High)
+* **Host Environment:** Windows `10.0.26300` (`x64`), `12th Gen Intel(R) Core(TM) i5-1235U` (`12` logical CPUs), `3767.36 MB` RAM, Node.js `v24.13.0`.
+* **Baseline Before Phase 7 Optimizations:**
+  * `npm test`: `196` passing, `0` failed (`3809.6306 ms`).
+  * `npm run demo`: `20` offline calls (`PASS: 0 | FAIL: 11 | REVIEW: 9`, `0` failures, `73.62 ms`).
+  * `npm run evaluate -- --partition=heldout`: `60` calls, `185.31 ms`, Binary `TP=28, TN=17, FP=1, FN=2`, `Precision=0.9655, Recall=0.9333, F1=0.9491, Accuracy=0.9375`, Hard invariants `19/19`.
+  * Pre-optimization `1,000`-call offline pipeline profile: `parseCallOnlyMs=18.67 ms`, `deterministicEngineMs=102.128 ms`, `fullOfflineAuditCallMs=1731.01 ms`, Level B median `~716 calls/s` (`p50=1.075 ms`).
+* **Workload Generator & Benchmark Methodology:**
+  * Authored streaming Mulberry32 seeded generator (`benchmarks/generateDataset.js`, `seed=20261207`) using parameterized scenarios modeled after `data/sampleCalls.json` archetypes (`30%` safe, `25%` explicit_policy, `20%` hard_invariant, `15%` ambiguous, `10%` multi_policy; `50%` short, `35%` medium, `15%` long) with unique `callId`/`agentId` pairs and $O(1)$ per-call heap streaming.
+  * Used exact nearest-rank percentiles (`Float64Array`) up to `100,000` samples and deterministic `100,000`-sample Algorithm R reservoir + global min/max/mean beyond `100,000`.
+  * Offline `benchmark.js` ran with explicit `LOG_LEVEL=warn` (plus a measured `LOG_LEVEL=info` `3434.36 calls/s` vs `warn` `4138.62 calls/s` fairness check showing `1.21x` stdout logging overhead); `httpBenchmark.js` and `simulatedLiveBenchmark.js` exercised default `LOG_LEVEL=info` on `auditor.js`.
+* **Safe Optimizations & Complexity Improvements Applied:**
+  * Memoized `createCallSchema` (`src/schemas/call.schema.js`) and `createAuditReportSchema` (`src/schemas/audit.schema.js`, reused in `src/engine/invariantVerifier.js` `I12`).
+  * Replaced $O(R)$ eviction/expiry scans in `src/services/auditStore.js` with `keysByAuditId` reverse index and chronological expiry break, and replaced `queue.shift()` in `src/services/batchProcessor.js` with an $O(1)$ head-indexed queue.
+  * **Before → After (`1,000`-call `auditCall` profile):** `1731.01 ms` → `201.529 ms` (**`8.59x` speedup**, preserving all `14` invariants and `196` tests).
+* **Measured Multi-Level Benchmark Results (`seed=20261207`):**
+  * **1,000 calls (`100` warmup, `3` repeats):** Level A median `8,724.98 calls/s` (`p50=0.08 ms`, `p95=0.219 ms`, `p99=0.442 ms`, cold `12.057 ms`); Level B median `4,872.87 calls/s` (`p50=0.145 ms`, `p95=0.39 ms`, `p99=0.704 ms`, cold `6.74 ms`).
+  * **10,000 calls (`100` warmup, `3` repeats):** Level A median `11,306.79 calls/s` (`p50=0.063 ms`, `p95=0.181 ms`, `p99=0.26 ms`); Level B median `6,373.24 calls/s` (`p50=0.114 ms`, `p95=0.291 ms`, `p99=0.468 ms`).
+  * **100,000 calls (`100` warmup, `1` repeat):** Level A `6,920.27 calls/s` (`14.45 s`, `p50=0.093 ms`, `p95=0.336 ms`, `p99=0.651 ms`, peak RSS `149.82 MB`); Level B `5,220.29 calls/s` (`19.16 s`, `p50=0.136 ms`, `p95=0.361 ms`, `p99=0.599 ms`, peak RSS `246.63 MB`).
+  * **1,000,000 calls (streaming bounded reservoir, `1` repeat):** Completed end-to-end (`Level A`: `9,320.68 calls/s`, `107.29 s`, approx `p50=0.075 ms, p95=0.23 ms, p99=0.39 ms`, peak RSS `152.98 MB`; `Level B`: `3,679.81 calls/s`, `271.75 s`, approx `p50=0.159 ms, p95=0.703 ms, p99=1.495 ms`, `0` failures, peak RSS `201.11 MB`).
+  * **Level C HTTP (`reports/benchmark-http.json`):** Single `848.21 calls/s` (`p50=11.013 ms`, `p95=19.134 ms`); Batch (`size=25`) `2,419.94 calls/s`; Mixed `1,078.17 calls/s`; Duplicate `40`-caller coalescing `1` new + `39` hits; Backpressure burst (`concurrency=2, maxPending=4, 25ms work, 24 calls`) `6` `200 OK` + `18` `503 AUDIT_QUEUE_OVERLOADED` + post-burst `200` recovery; Concurrency sweep `1/2/5/10/20` stayed in `577.02–841.66 calls/s` (`peakObservedConcurrency=1` due to synchronous offline microtask execution); Sustained open-loop windows: `~1.16/s`, `~11.57/s`, `25/s` all met `0` drops, `~250/s` target saturated at `214.4/s` offered / `153.27/s` completed (`ELU=0.9544`, `e2e p95=1422.42 ms`).
+  * **Storage & Long-Conversation Scaling:** Bounded store eviction (`6000` into `5000`) `5,365.62 calls/s` (`5000` retained); JSONL append (`1000` calls) `776.9 calls/s` (`1.92 MB`); compacted JSONL (`maxRecords=200`, `1000` writes) `920.6 calls/s` (`200` retained, `379 KB`); duplicate lookup `699,105.15 lookups/s`. Near-max `180`-turn / `100`-event calls scaled smoothly to `361.05 calls/s` (`mean=2.767 ms`) and `424.12 calls/s` obfuscated (`mean=2.356 ms`) with no catastrophic regex backtracking.
+  * **Level D Simulated Live I/O (`reports/benchmark-simulated-live.json`):** Mocked `2s (c=5)` → `2.4 calls/s`, `4s (c=5)` → `1.19 calls/s`, `6s (c=10)` → `1.56 calls/s`, overload `2s (c=5, maxPending=5, 15 calls)` → `10` completed + `5` rejected (`ELU ~0.018–0.028`).
+  * **Level E Capacity & Token Estimates (`gemini-3.1-flash-lite`):** From `n=9` complete live calls (`1959.22–2747.76 ms`, mean `2282.56 ms`) and `n=6` token samples (mean `2,357.2` tokens/call), `100k/day` needs `~4.63` concurrent slots (`7` at 75% util) at `4s` and `~235.7M` tokens/day (`~69.44 RPM`); `1M/day` needs `~46.3` slots (`62` at 75% util) at `4s` and `~2.36B` tokens/day (`~694.4 RPM`).
+* **Regression & Benchmark Tests:** Added `8` new tests in `tests/benchmark.test.js`; verified `npm test`, `npm run demo`, and `npm run evaluate -- --partition=heldout` post-edits.
+
 ---
 
 ## Genuine AI-Generated Flaws, Incorrect Assumptions & Fixes
@@ -210,3 +238,20 @@ This engineering log records all AI-assisted development activities, architectur
 * **Root Cause:** Unhandled synchronous filesystem error in `initSync()` and misaligned test assertion vs. `2 * maxRecords` compaction cycle.
 * **Correction:** Wrapped `fs.readFileSync` in `initSync()` with `try/catch` + sanitized error logging so in-memory operation degrades gracefully, and asserted `< 2 * maxRecords` (`< 6`) in `tests/security.test.js`.
 * **Verification Result:** `node --test tests/security.test.js tests/evaluation.test.js` and `npm test` (3 runs of 196/196) passed cleanly.
+
+### Issue 8 — Per-Call Zod Schema Re-Compilation & $O(R)$ Store Eviction Scans Discovered During Profiling (Phase 7)
+* **Original Incorrect Logic:**
+  1. `validateAuditReport` (`src/schemas/audit.schema.js`) and `I12` (`src/engine/invariantVerifier.js`) constructed a fresh Zod `createAuditReportSchema` instance on every audit call (`1,187.62 ms` combined across `1,000` calls), while `validateCall` (`src/schemas/call.schema.js`) reconstructed `createCallSchema` whenever options were supplied.
+  2. `src/services/auditStore.js` performed an $O(R)$ scan of `idempotencyRecords` inside `evictOldestIfFull()` and `pruneExpiredIdempotency()`, and `src/services/batchProcessor.js` used $O(Q)$ `queue.shift()`.
+* **Observed Reproducible Behaviour:** Pre-optimization `1,000`-call profiling showed `fullOfflineAuditCallMs = 1731.01 ms` vs. `deterministicEngineMs = 102.128 ms` (`94.1%` overhead outside core rules/state verification).
+* **Correction:** Memoized `createCallSchema` and `createAuditReportSchema` caches cleanly, added a `keysByAuditId` reverse index and chronological expiry break in `auditStore.js`, and replaced `queue.shift()` with an $O(1)$ head pointer in `batchProcessor.js`.
+* **Verification Result:** `fullOfflineAuditCallMs` on `1,000` calls dropped from `1731.01 ms` to `201.529 ms` (`8.59x` speedup), Level B `10k` median reached `6,373.24 calls/s`, and all `196` existing tests continued to pass with zero invariance or safety relaxations.
+
+### Issue 9 — Benchmark Script Import Hoisting, Config Port Bounds, Store Stat Key, & Empty Delay Histogram Sentinel (Phase 7)
+* **Original Incorrect Logic:**
+  1. `benchmarks/benchmark.js` statically imported `generateDataset.js` (transitively importing `config.js`) before applying `LOG_LEVEL=warn`, causing `info` stdout logs to execute in tight loops.
+  2. `benchmarks/httpBenchmark.js` passed `PORT: '0'` into `loadConfig`, triggering `PORT must be at least 1`.
+  3. `benchmarks/benchmark.js` storage suite called `memStore.size()` instead of `memStore.stats().storedReports` and tested duplicate lookup without `lookupOrJoin()`'s `'hdr:'`/`'content:'` key prefixes (`dupHits: 0`).
+  4. `benchmarks/benchmarkUtils.js` converted `monitorEventLoopDelay`'s `INT64_MAX` empty-histogram sentinel into `9223372036854.775 ms` when tight synchronous loops recorded `histogram.count === 0`.
+* **Correction:** Switched `generateDataset.js` to dynamic `await import()` after `LOG_LEVEL` setup, changed test HTTP config `PORT` to `'3000'` (still binding OS ephemeral port `0`), aligned `memStore.stats().storedReports` + `lookupOrJoin().keys` usage, and returned `null` for `histogram.count === 0` or sentinel values `>= 1e15`.
+* **Verification Result:** All offline, storage, HTTP concurrency, backpressure, arrival-rate, simulated live, and `tests/benchmark.test.js` runs executed cleanly with exit code `0`.

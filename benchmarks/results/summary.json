@@ -1,0 +1,204 @@
+{
+  "generatedAt": "2026-12-05T23:31:54.516Z",
+  "environment": {
+    "nodeVersion": "v24.13.0",
+    "platform": "win32",
+    "osRelease": "10.0.26300",
+    "arch": "x64",
+    "cpuModel": "12th Gen Intel(R) Core(TM) i5-1235U",
+    "logicalCpuCount": 12,
+    "totalMemoryMb": 3767.36
+  },
+  "seed": 20261207,
+  "offlineMedianThroughputCallsPerSec": {
+    "1k": {
+      "levelA": 8724.98,
+      "levelB": 4872.87,
+      "levelBP50Ms": 0.145,
+      "levelBP95Ms": 0.39,
+      "levelBP99Ms": 0.704
+    },
+    "10k": {
+      "levelA": 11306.79,
+      "levelB": 6373.24,
+      "levelBP50Ms": 0.114,
+      "levelBP95Ms": 0.291,
+      "levelBP99Ms": 0.468
+    },
+    "100k": {
+      "levelA": 6920.27,
+      "levelB": 5220.29,
+      "levelBP50Ms": 0.136,
+      "levelBP95Ms": 0.361,
+      "levelBP99Ms": 0.599
+    },
+    "1M_streaming": {
+      "levelA": 9320.68,
+      "levelB": 3679.81,
+      "levelBP50Ms": 0.159,
+      "levelBP95Ms": 0.703,
+      "levelBP99Ms": 1.495,
+      "percentileMethod": "seeded_reservoir_nearest_rank"
+    }
+  },
+  "httpEndpoints": {
+    "singleTps": 848.21,
+    "batchTps": 2419.94,
+    "mixedTps": 1078.17,
+    "concurrencyComparison": [
+      {
+        "concurrency": 1,
+        "throughputCallsPerSec": 674.89,
+        "e2eP50Ms": 22.467,
+        "e2eP95Ms": 34.422
+      },
+      {
+        "concurrency": 2,
+        "throughputCallsPerSec": 577.02,
+        "e2eP50Ms": 20.755,
+        "e2eP95Ms": 58.565
+      },
+      {
+        "concurrency": 5,
+        "throughputCallsPerSec": 729.41,
+        "e2eP50Ms": 20.632,
+        "e2eP95Ms": 41.882
+      },
+      {
+        "concurrency": 10,
+        "throughputCallsPerSec": 841.66,
+        "e2eP50Ms": 23.502,
+        "e2eP95Ms": 32.12
+      },
+      {
+        "concurrency": 20,
+        "throughputCallsPerSec": 729.77,
+        "e2eP50Ms": 53.306,
+        "e2eP95Ms": 73.549
+      }
+    ],
+    "backpressure": {
+      "accepted200": 6,
+      "rejected503": 18,
+      "recovered200": true
+    }
+  },
+  "simulatedLiveMockScenarios": [
+    {
+      "label": "simulated_2s_c5",
+      "delayMs": 2000,
+      "concurrency": 5,
+      "completed": 10,
+      "rejected": 0,
+      "throughputCallsPerSec": 2.4
+    },
+    {
+      "label": "simulated_4s_c5_with_10pct_transient_retry",
+      "delayMs": 4000,
+      "concurrency": 5,
+      "completed": 10,
+      "rejected": 0,
+      "throughputCallsPerSec": 1.19
+    },
+    {
+      "label": "simulated_6s_c10",
+      "delayMs": 6000,
+      "concurrency": 10,
+      "completed": 10,
+      "rejected": 0,
+      "throughputCallsPerSec": 1.56
+    },
+    {
+      "label": "simulated_2s_c5_queue_overload_backpressure",
+      "delayMs": 2000,
+      "concurrency": 5,
+      "completed": 10,
+      "rejected": 5,
+      "throughputCallsPerSec": 2.47
+    }
+  ],
+  "levelEAndTheory": {
+    "levelEHistoricalLiveObservations": {
+      "model": "gemini-3.1-flash-lite",
+      "sampleSizeWarning": "Very small sample sizes (n=6 semantic-only Phase 3, n=9 complete-audit Phase 4+6); unsuitable for claiming production P99 latency.",
+      "phase3SemanticOnlyRangeMs": {
+        "minMs": 3180.59,
+        "maxMs": 6276.705,
+        "sampleCount": 6
+      },
+      "comparableCompleteAuditStatsMs": {
+        "sampleCount": 9,
+        "minMs": 1959.217,
+        "meanMs": 2282.559,
+        "medianMs": 2210.988,
+        "maxMs": 2747.762
+      }
+    },
+    "theoreticalLiveConcurrencyCapacity": {
+      "formula": "Required concurrent operations ~= arrival_rate (calls/sec) * service_time (sec)",
+      "utilizationTargetNote": "Sizing at 70-80% target utilization provides headroom for arrival bursts, retries, and network jitter; default AUDIT_CONCURRENCY=5 is insufficient for 100k/day at 6s latency or 1M/day at any live latency.",
+      "scenarios": [
+        {
+          "serviceTimeSec": 2,
+          "scale100kDaily": {
+            "avgArrivalRatePerSec": 1.1574,
+            "avgConcurrentOpsExact": 2.31,
+            "recommendedConcurrencyAt75PctUtilization": 4
+          },
+          "scale1mDaily": {
+            "avgArrivalRatePerSec": 11.5741,
+            "avgConcurrentOpsExact": 23.15,
+            "recommendedConcurrencyAt75PctUtilization": 31
+          }
+        },
+        {
+          "serviceTimeSec": 4,
+          "scale100kDaily": {
+            "avgArrivalRatePerSec": 1.1574,
+            "avgConcurrentOpsExact": 4.63,
+            "recommendedConcurrencyAt75PctUtilization": 7
+          },
+          "scale1mDaily": {
+            "avgArrivalRatePerSec": 11.5741,
+            "avgConcurrentOpsExact": 46.3,
+            "recommendedConcurrencyAt75PctUtilization": 62
+          }
+        },
+        {
+          "serviceTimeSec": 6,
+          "scale100kDaily": {
+            "avgArrivalRatePerSec": 1.1574,
+            "avgConcurrentOpsExact": 6.94,
+            "recommendedConcurrencyAt75PctUtilization": 10
+          },
+          "scale1mDaily": {
+            "avgArrivalRatePerSec": 11.5741,
+            "avgConcurrentOpsExact": 69.44,
+            "recommendedConcurrencyAt75PctUtilization": 93
+          }
+        }
+      ]
+    },
+    "estimatedTokenBudgetDerivedFromSmallSample": {
+      "disclaimer": "Illustrative estimates extrapolated from 6 Phase 6 complete-audit calls and 1 split prompt/output observation; actual production costs and provider RPM/TPM quotas must be verified directly with Google Gemini account limits.",
+      "sampledCalls": 6,
+      "avgTokensPerCall": 2357.2,
+      "minTokensObserved": 2188,
+      "maxTokensObserved": 2898,
+      "observedInputOutputRatioFromSplitSample": {
+        "inputShare": 0.9328,
+        "outputShare": 0.0672
+      },
+      "scale100kDaily": {
+        "avgRequestsPerMinute": 69.44,
+        "estimatedTokensPerDay": 235716667,
+        "estimatedAvgTokensPerMinute": 163692
+      },
+      "scale1mDaily": {
+        "avgRequestsPerMinute": 694.44,
+        "estimatedTokensPerDay": 2357166667,
+        "estimatedAvgTokensPerMinute": 1636921
+      }
+    }
+  }
+}

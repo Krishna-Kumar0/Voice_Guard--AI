@@ -215,11 +215,29 @@ export function createAuditReportSchema({ knownPolicyIds } = {}) {
 
 export const auditReportSchema = createAuditReportSchema();
 
+const auditReportSchemaCache = new Map();
+
+export function getCachedAuditReportSchema(options) {
+  if (!options || !options.knownPolicyIds) {
+    return auditReportSchema;
+  }
+  const sortedIds = [...new Set(options.knownPolicyIds)].sort();
+  const key = sortedIds.join(',');
+  let cached = auditReportSchemaCache.get(key);
+  if (!cached) {
+    cached = createAuditReportSchema({ knownPolicyIds: sortedIds });
+    if (auditReportSchemaCache.size < 16) {
+      auditReportSchemaCache.set(key, cached);
+    }
+  }
+  return cached;
+}
+
 /**
  * Validates an audit report against schema and invariant contracts.
  */
 export function validateAuditReport(input, options) {
-  const schema = options ? createAuditReportSchema(options) : auditReportSchema;
+  const schema = getCachedAuditReportSchema(options);
   return schema.safeParse(input);
 }
 

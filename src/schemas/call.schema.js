@@ -240,11 +240,44 @@ export function createCallSchema({
 export const transcriptTurnSchema = createTranscriptTurnSchema();
 export const callSchema = createCallSchema();
 
+const callSchemaCache = new Map();
+
+function getCachedCallSchema(options) {
+  if (!options) {
+    return callSchema;
+  }
+  const turns = options.maxTranscriptTurns ?? config.MAX_TRANSCRIPT_TURNS;
+  const events = options.maxCallEvents ?? config.MAX_CALL_EVENTS;
+  const turnLen = options.maxTurnLength ?? config.MAX_TURN_LENGTH;
+
+  if (
+    turns === config.MAX_TRANSCRIPT_TURNS &&
+    events === config.MAX_CALL_EVENTS &&
+    turnLen === config.MAX_TURN_LENGTH
+  ) {
+    return callSchema;
+  }
+
+  const key = `${turns}:${events}:${turnLen}`;
+  let cached = callSchemaCache.get(key);
+  if (!cached) {
+    cached = createCallSchema({
+      maxTranscriptTurns: turns,
+      maxCallEvents: events,
+      maxTurnLength: turnLen,
+    });
+    if (callSchemaCache.size < 32) {
+      callSchemaCache.set(key, cached);
+    }
+  }
+  return cached;
+}
+
 /**
  * Validates a call payload and returns a Zod SafeParse result.
  */
 export function validateCall(input, options) {
-  const schema = options ? createCallSchema(options) : callSchema;
+  const schema = getCachedCallSchema(options);
   return schema.safeParse(input);
 }
 

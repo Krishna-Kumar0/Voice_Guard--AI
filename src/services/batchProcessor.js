@@ -26,11 +26,30 @@ export function createBatchProcessor({
 } = {}) {
   let activeCount = 0;
   let acceptingWork = true;
-  const queue = [];
+  let queue = [];
+  let queueHead = 0;
   const drainWaiters = [];
 
+  function pendingCount() {
+    return queue.length - queueHead;
+  }
+
+  function dequeueNext() {
+    if (queueHead >= queue.length) {
+      return null;
+    }
+    const next = queue[queueHead];
+    queue[queueHead] = undefined;
+    queueHead += 1;
+    if (queueHead >= 64 && queueHead * 2 >= queue.length) {
+      queue = queue.slice(queueHead);
+      queueHead = 0;
+    }
+    return next;
+  }
+
   function notifyIfDrained() {
-    if (activeCount === 0 && queue.length === 0) {
+    if (activeCount === 0 && pendingCount() === 0) {
       while (drainWaiters.length > 0) {
         const resolve = drainWaiters.shift();
         resolve(true);
@@ -57,9 +76,11 @@ export function createBatchProcessor({
   }
 
   function pumpQueue() {
-    while (activeCount < maxConcurrency && queue.length > 0) {
-      const next = queue.shift();
-      startTask(next);
+    while (activeCount < maxConcurrency && pendingCount() > 0) {
+      const next = dequeueNext();
+      if (next) {
+        startTask(next);
+      }
     }
   }
 
@@ -75,7 +96,7 @@ export function createBatchProcessor({
       );
     }
 
-    if (activeCount < maxConcurrency && queue.length === 0) {
+    if (activeCount < maxConcurrency && pendingCount() === 0) {
       return new Promise((resolve, reject) => {
         startTask({
           taskFn,
@@ -86,7 +107,7 @@ export function createBatchProcessor({
       });
     }
 
-    if (queue.length >= maxPending) {
+    if (pendingCount() >= maxPending) {
       metricsService?.recordOverloadRejection();
       return Promise.reject(
         new OverloadError(
@@ -112,7 +133,7 @@ export function createBatchProcessor({
    */
   async function drain(timeoutMs = 5000) {
     acceptingWork = false;
-    if (activeCount === 0 && queue.length === 0) {
+    if (activeCount === 0 && pendingCount() === 0) {
       return { drained: true, remainingActive: 0, remainingQueued: 0 };
     }
 
@@ -133,7 +154,7 @@ export function createBatchProcessor({
     return {
       drained,
       remainingActive: activeCount,
-      remainingQueued: queue.length,
+      remainingQueued: pendingCount(),
     };
   }
 
@@ -143,7 +164,7 @@ export function createBatchProcessor({
     getState() {
       return {
         activeOperations: activeCount,
-        pendingOperations: queue.length,
+        pendingOperations: pendingCount(),
         maxConcurrency,
         maxPending,
         acceptingWork,

@@ -71,6 +71,8 @@ export function createAuditStore({
   const reportsByAuditId = new Map();
   // key -> { payloadHash, auditId, createdAt }
   const idempotencyRecords = new Map();
+  // auditId -> string[] (reverse index enabling O(1) amortized eviction cleanup)
+  const keysByAuditId = new Map();
   // key -> { payloadHash, promise }
   const inFlightRequests = new Map();
 
@@ -79,9 +81,12 @@ export function createAuditStore({
   let persistedLineCount = 0;
 
   function pruneExpiredIdempotency(nowMs = Date.now()) {
+    // Entries are inserted in chronological order (deleted before re-set), so stop at first non-expired key.
     for (const [key, entry] of idempotencyRecords.entries()) {
       if (nowMs - entry.createdAt > idempotencyTtlMs) {
         idempotencyRecords.delete(key);
+      } else {
+        break;
       }
     }
   }
@@ -93,10 +98,15 @@ export function createAuditStore({
         break;
       }
       reportsByAuditId.delete(oldestAuditId);
-      for (const [key, entry] of idempotencyRecords.entries()) {
-        if (entry.auditId === oldestAuditId) {
-          idempotencyRecords.delete(key);
+      const linkedKeys = keysByAuditId.get(oldestAuditId);
+      if (linkedKeys) {
+        for (const key of linkedKeys) {
+          const entry = idempotencyRecords.get(key);
+          if (entry && entry.auditId === oldestAuditId) {
+            idempotencyRecords.delete(key);
+          }
         }
+        keysByAuditId.delete(oldestAuditId);
       }
     }
   }
@@ -252,14 +262,21 @@ export function createAuditStore({
       reportsByAuditId.set(report.auditId, report);
 
       const nowMs = Date.now();
+      const recordedKeys = [];
       for (const key of keys) {
         if (payloadHash) {
+          // Delete first to guarantee Map iteration order matches chronological createdAt
+          idempotencyRecords.delete(key);
           idempotencyRecords.set(key, {
             payloadHash,
             auditId: report.auditId,
             createdAt: nowMs,
           });
+          recordedKeys.push(key);
         }
+      }
+      if (recordedKeys.length > 0) {
+        keysByAuditId.set(report.auditId, recordedKeys);
       }
 
       await enqueueSerializedAppend(report);
