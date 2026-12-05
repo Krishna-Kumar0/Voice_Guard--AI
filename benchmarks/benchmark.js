@@ -116,6 +116,8 @@ export async function runLevelADeterministicBenchmark({
 
   return {
     level: 'LEVEL_A_DETERMINISTIC_ENGINE',
+    auditScopeNote:
+      'Deterministic rule engine + structured-state verification only (no decision engine, 14-invariant check, or semantic evaluation). In metrics fields, FAIL/REVIEW slots count raw rule/state findingsDetected vs uncertain/noFindings rather than full audit verdicts.',
     warmupCalls: warmup,
     repeats,
     coldFirstCallMs,

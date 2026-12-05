@@ -47,7 +47,8 @@ node benchmarks/generateDataset.js --count=1000 --seed=20261207 --out=reports/wo
 
 ## Methodology & Guardrails
 
-* **Deterministic Streaming Workload (`generateDataset.js`):** Uses Mulberry32 seeded PRNG (`seed=20261207`) yielding one call at a time ($O(1)$ working heap) modeled after `data/sampleCalls.json` archetypes (`30%` safe, `25%` explicit policy, `20%` hard invariant, `15%` ambiguous, `10%` multi-policy; `50%` short, `35%` medium, `15%` long) with unique `callId`s so idempotency does not inflate primary throughput.
+* **Deterministic Streaming Workload (`generateDataset.js`):** Uses Mulberry32 seeded PRNG (numeric seed `20261207`, not an execution date) yielding one call at a time ($O(1)$ working heap) modeled after `data/sampleCalls.json` archetypes (`30%` safe, `25%` explicit policy, `20%` hard invariant, `15%` ambiguous, `10%` multi-policy; `50%` short, `35%` medium, `15%` long) with unique `callId`s so idempotency does not inflate primary throughput.
+* **Level A Scope Note:** Level A measures direct `evaluateDeterministicRules` execution only (deterministic rules + structured-state verifier); its counts reflect `findingsDetected`, `uncertainReviewNeeded`, and `noFindings` rather than complete `auditCall` verdicts or semantic checks.
 * **Latency Percentiles (`benchmarkUtils.js`):** Up to `100,000` calls use exact nearest-rank sorting (`Float64Array`); workloads exceeding `100,000` calls use a bounded `100,000`-sample seeded reservoir alongside exact global `min`, `max`, and `mean`.
 * **Log Level Fairness:** `benchmarks/benchmark.js` defaults `LOG_LEVEL=warn` unless overridden via `LOG_LEVEL` so high-volume offline loops do not benchmark stdout serialization, and separately measures `LOG_LEVEL=info` vs `LOG_LEVEL=warn` (`--suite=profile`).
 * **Git-Ignored Raw Artifacts:** Full per-run JSON outputs are stored in `reports/` (Git-ignored); a compact sanitized summary is committed at `benchmarks/results/summary.json`.

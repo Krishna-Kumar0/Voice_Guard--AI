@@ -1,0 +1,13 @@
+node_modules
+.env
+.env.*
+!.env.example
+.git
+.gitignore
+logs
+reports
+coverage
+benchmarks/generated
+*.log
+*.jsonl
+*.tmp
