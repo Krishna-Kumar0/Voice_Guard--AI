@@ -45,6 +45,19 @@ export const envSchema = z
     MAX_TURN_LENGTH: boundedInt('MAX_TURN_LENGTH', 4000, 1, 50000),
     LLM_TIMEOUT_MS: boundedInt('LLM_TIMEOUT_MS', 15000, 100, 300000),
     LLM_MAX_RETRIES: boundedInt('LLM_MAX_RETRIES', 2, 0, 10),
+    MAX_PENDING_AUDITS: boundedInt('MAX_PENDING_AUDITS', 500, 1, 50000),
+    REQUEST_BODY_LIMIT: z.preprocess(
+      emptyToUndefined,
+      z
+        .string()
+        .trim()
+        .regex(/^\d+(?:b|kb|mb)$/i, 'REQUEST_BODY_LIMIT must be a size like 512kb or 1mb')
+        .default('1mb')
+    ),
+    AUDIT_STORE_MAX_RECORDS: boundedInt('AUDIT_STORE_MAX_RECORDS', 5000, 1, 100000),
+    IDEMPOTENCY_TTL_MS: boundedInt('IDEMPOTENCY_TTL_MS', 86400000, 1000, 604800000),
+    SHUTDOWN_TIMEOUT_MS: boundedInt('SHUTDOWN_TIMEOUT_MS', 5000, 100, 60000),
+    AUDIT_STORE_PERSIST_PATH: optionalString(),
     LOG_LEVEL: z.preprocess(
       emptyToUndefined,
       z.enum(['debug', 'info', 'warn', 'error']).default('info')

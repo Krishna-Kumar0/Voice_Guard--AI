@@ -42,6 +42,7 @@ export const auditViolationSchema = z
     eventId: z.string().trim().min(1).optional(),
     explanation: z.string().trim().min(1, 'explanation must be non-empty'),
     findingType: z.enum(FINDING_TYPES),
+    contributingSources: z.array(z.enum(DETECTION_SOURCES)).min(1).optional(),
   })
   .superRefine((violation, ctx) => {
     if (
@@ -97,6 +98,28 @@ export function createAuditReportSchema({ knownPolicyIds } = {}) {
       processingDurationMs: z.number().nonnegative(),
       processingErrors: z.array(processingErrorSchema),
       auditedAt: z.iso.datetime({ offset: true }),
+      evaluationSummary: z
+        .object({
+          decisionRule: z.string().trim().min(1),
+          rawFindingCounts: z.object({
+            structuredState: z.number().int().nonnegative(),
+            deterministic: z.number().int().nonnegative(),
+            semantic: z.number().int().nonnegative(),
+            totalRaw: z.number().int().nonnegative(),
+          }),
+          uniqueViolationCount: z.number().int().nonnegative(),
+          hasAmbiguityConflict: z.boolean(),
+          model: z.string().nullable().optional(),
+          usageMetadata: z.record(z.string(), z.unknown()).nullable().optional(),
+        })
+        .optional(),
+      invariantVerification: z
+        .object({
+          valid: z.boolean(),
+          checkedInvariants: z.array(z.string().trim().min(1)),
+          failureCount: z.number().int().nonnegative(),
+        })
+        .optional(),
     })
     .superRefine((report, ctx) => {
       if (policyIdSet) {

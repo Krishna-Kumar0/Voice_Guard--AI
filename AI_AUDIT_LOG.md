@@ -74,6 +74,49 @@ This engineering log records all AI-assisted development activities, architectur
   * `node scripts/liveSmokeTest.js` (live mode against `gemini-3.1-flash-lite`): 6/6 scenarios succeeded, 0 failed, 0 invalid responses (latencies `3180.59 ms`–`6276.705 ms`; detected indirect threat on `CALL-SYN-005`, indirect OTP harvesting on `CALL-SMOKE-IND-001`, prompt-injection-resistant `P01`+`P02` on `CALL-SYN-018`, `NO_FINDINGS` on safe `CALL-SYN-001` & `CALL-SYN-008`, and `P01` on `CALL-SYN-020`).
 * **Remaining Limitations:** Prompt injection immunity is not mathematically guaranteed (syntactically valid but semantically wrong model outputs remain possible); deterministic rules + Phase 4 hard-invariant locks must remain authoritative. Mocked unit tests validate application logic rather than real model accuracy.
 
+### Phase 4 — Audit Orchestration, Decision Engine & Invariant Verification
+* **Date:** 2026-12-06
+* **AI Tools & Models:** Antigravity Coding Agent (Gemini 4 Hydrogen High)
+* **Purpose of Assistance:**
+  * Implement pure decision precedence engine (`src/engine/decisionEngine.js`), independent 14-invariant runtime verifier (`src/engine/invariantVerifier.js`), unified audit orchestrator (`src/engine/auditor.js`), and end-to-end CLI demo (`src/demo.js`).
+  * Add minimal backward-compatible optional metadata fields (`contributingSources`, `evaluationSummary`, `invariantVerification`) to `src/schemas/audit.schema.js`.
+  * Implement 37 new meaningful tests across `tests/decisionEngine.test.js`, `tests/invariants.test.js`, and `tests/auditor.test.js`.
+* **Key Architectural Decisions:**
+  1. **Decision Precedence (`determineAuditDecision`):** Hard invariants always force `FAIL` (Rule 1), deterministic findings force `FAIL` (Rule 2), unambiguous semantic findings force `FAIL` (Rule 3), semantic-only findings overlapping deterministic ambiguity/uncertainty route conservatively to `REVIEW` while preserving the finding (Rule 3B), incomplete/failed stages or offline clean evaluations route to `REVIEW` (Rules 4–5), and `PASS` is permitted only when all three stages complete with zero findings, errors, or ambiguities (Rule 6).
+  2. **Aggregation & Deduplication (`aggregateFindings`):** Merges raw findings sharing `(policyId, turnId|eventId)` while preserving `HARD_INVARIANT_VIOLATION` priority and retaining all `contributingSources`, without collapsing distinct turns/events.
+  3. **Independent Invariant Verification (`verifyAuditInvariants`):** Independently enforces `I01`–`I13` at runtime (and `I14` ID uniqueness/ordering at runtime + multi-run stability in tests); throws `AuditPipelineError` rather than emitting an invalid or dishonest `PASS` report.
+  4. **Human Review Escalation Policy (Assumption):** `REVIEW` always sets `requiresHumanReview: true`; `FAIL` sets `requiresHumanReview: true` for `CRITICAL`/`HIGH` violations or accompanying errors/ambiguities; `PASS` sets `requiresHumanReview: false`.
+* **Verification Activities:**
+  * `node --test tests/decisionEngine.test.js`: 14/14 passing.
+  * `node --test tests/invariants.test.js`: 11/11 passing.
+  * `node --test tests/auditor.test.js`: 12/12 passing.
+  * `npm test`: 118 meaningful tests passing across 7 active test files (`foundation`: 7, `rules`: 26, `stateVerifier`: 19, `llmEvaluator`: 29, `decisionEngine`: 14, `invariants`: 11, `auditor`: 12); 3 remaining empty Phase 0 placeholder files (`adversarial.test.js`, `batch.test.js`, `integration.test.js`) excluded from coverage.
+  * `npm run demo` (offline, 20 calls): `PASS: 0 | FAIL: 11 | REVIEW: 9`, `Processing Failures: 0`, `78.04 ms`.
+  * Limited 3-call live end-to-end verification (`gemini-3.1-flash-lite`): `CALL-SYN-001` → `PASS` (`RULE_6_FULLY_EVALUATED_PASS`, `2623.621 ms`); `CALL-SYN-010` → `FAIL` (`RULE_1_HARD_INVARIANT`, `2118.555 ms`, merged `DETERMINISTIC_RULE` + `LLM_SEMANTIC_EVALUATOR` on `T010-1` plus `HARD_INVARIANT_VIOLATION` on `E010-1`); `CALL-SYN-020` → `REVIEW` (`RULE_3B_AMBIGUOUS_SEMANTIC_CONFLICT`, `2378.103 ms`, preserving `P01` semantic finding and ambiguity reasons).
+* **Observed Phase 4 Issues:** None during implementation or verification; all 37 new tests and all 81 prior meaningful tests passed on initial execution.
+* **Remaining Limitations & Trade-Offs:** Conservative Rule 3B/Rule 5 escalation trades higher human-review volume (offline clean calls and ambiguous semantic conflicts route to `REVIEW`) for lower false-negative/false-`PASS` risk. Auditing operates retrospectively on completed transcripts/events rather than blocking live telephony actions mid-call.
+
+### Phase 5 — Express REST APIs, Bounded Concurrency, Audit Storage & Observability
+* **Date:** 2026-12-06
+* **AI Tools & Models:** Antigravity Coding Agent (Gemini 4 Hydrogen High)
+* **Purpose of Assistance:**
+  * Implement Express application factory (`src/app.js`), HTTP routes (`src/routes/audit.routes.js`), centralized sanitized error handling (`src/middleware/errorHandler.js`), and graceful-shutdown HTTP server (`src/server.js`).
+  * Implement shared global bounded concurrency & FIFO queue scheduler (`src/services/batchProcessor.js`), bounded audit & idempotency store with optional serialized JSONL persistence (`src/services/auditStore.js`), bounded-memory metrics collector (`src/services/metricsService.js`), and service coordinator (`src/services/auditService.js`).
+  * Extend `src/config.js` and `.env.example` with queue, body-limit, retention, TTL, and shutdown timeout bounds.
+  * Author 36 new meaningful tests across `tests/integration.test.js` (15), `tests/batch.test.js` (16), and `tests/metrics.test.js` (5).
+* **Key Architectural Decisions:**
+  1. **Express Factory & Security:** `createApp(options)` isolates app construction for tests, disables `x-powered-by`, attaches `X-Request-Id` correlation IDs, redacts/suppresses stack traces and secrets in `errorHandler.js`, and ignores untrusted client overrides for `mode`/`apiKey`/`model`.
+  2. **Global Concurrency & Backpressure:** A single shared `createBatchProcessor` bounds active operations (`AUDIT_CONCURRENCY=5`) and pending FIFO queue (`MAX_PENDING_AUDITS=500`) across both `/api/v1/audit` and `/api/v1/audit/batch`, rejecting saturation with HTTP `503 AUDIT_QUEUE_OVERLOADED`. CPU-bound deterministic work shares the single Node.js event loop.
+  3. **Idempotency & Storage:** Uses `canonicalJsonStringify` (sorted object keys, preserved array sequence order) + SHA-256 fingerprints (`call` + `policyVersion` + `evaluationMode` + `model`), in-flight coalescing, `409 IDEMPOTENCY_CONFLICT` on mismatched `Idempotency-Key` payloads, bounded `Map` eviction (`AUDIT_STORE_MAX_RECORDS=5000`), and optional serialized JSONL append persistence (single-process only). Failed audits are never cached.
+  4. **Metrics & Graceful Shutdown:** Tracks submissions, new completions separately from duplicate reuses, status counts, failures, active/pending/peak concurrency, and bounded 1000-sample windows for engine, queue-wait, and end-to-end latencies (returning `null` percentiles when below minimum sample thresholds). Handles `SIGINT`/`SIGTERM` by closing listener, draining active tasks up to `SHUTDOWN_TIMEOUT_MS`, and flushing store writes.
+* **Verification Activities:**
+  * `node --test tests/integration.test.js tests/batch.test.js tests/metrics.test.js`: 36/36 passing.
+  * `npm test`: 155 total (`154` meaningful tests across 10 active test files: `foundation`: 7, `rules`: 26, `stateVerifier`: 19, `llmEvaluator`: 29, `decisionEngine`: 14, `invariants`: 11, `auditor`: 12, `integration`: 15, `batch`: 16, `metrics`: 5 — wait: `7+26+19+29+14+11+12+15+16+5 = 154` meaningful tests + 1 remaining empty Phase 0 placeholder `tests/adversarial.test.js`).
+  * `npm run demo`: 20 offline calls (`PASS: 0 | FAIL: 11 | REVIEW: 9`, `Processing Failures: 0`, `110.26 ms`).
+  * Live local server (`node src/server.js`) probed via real HTTP `fetch` across all 6 endpoints (`GET /health`, `POST /api/v1/audit`, `POST /api/v1/audit/batch`, `GET /api/v1/audits/:auditId`, `GET /api/v1/metrics`, `GET /api/v1/policies`): all returned `200 OK` with expected reports, idempotency reuse, and live metrics.
+* **Observed Phase 5 Issues:** None; all 36 new tests, 118 prior meaningful tests, CLI demo, and local HTTP endpoint checks passed cleanly.
+* **Known Limitations:** Unauthenticated local evaluation service; single-process in-memory/JSONL store (not distributed exactly-once); live-mode concurrency remains constrained by external Gemini latency (`~2–6s`) and provider rate limits (to be benchmarked formally in Phase 7).
+
 ---
 
 ## Genuine AI-Generated Flaws, Incorrect Assumptions & Fixes
@@ -117,3 +160,21 @@ This engineering log records all AI-assisted development activities, architectur
 * **Root Cause:** Missing state reset on subsequent `IDENTITY_VERIFIED` and lack of distinction between zero active authorizations vs. ambiguous execution metadata when active authorizations exist.
 * **Correction:** Reset `state.thirdPartyDetected = false` on `IDENTITY_VERIFIED`, expanded explicit unauthorized recipient checks while routing `recipient: "unknown"` to review, tracked `ambiguousAuthorizationEvents`, and routed missing execution `actionType` with active scoped authorizations to `reviewCandidates`.
 * **Verification Result:** Added 3 regression tests in `tests/stateVerifier.test.js`; all 19 state verifier tests pass.
+
+### Issue 6 — Timing-Dependent Concurrency Test Failure (`0 !== 3`) Under Parallel Windows `npm test` Execution (Phase 5)
+* **Original Reported Results:** Earlier Phase 5 verification reported `155` passing test entries (`0` failed).
+* **Actual Failure Observed on User's Windows Environment:** Independent execution of `npm test` produced `155` total entries, `154` passed, `1` failed (`duration_ms 5902.5214`).
+  * **Failing Test:** `tests/batch.test.js` (test starting at line 149: `shared concurrency boundary enforces global limit across single-call and simultaneous batch HTTP requests`)
+  * **Failing Assertion (line 204):** `AssertionError [ERR_ASSERTION]: Expected values to be strictly equal: 0 !== 3` (`Actual: 0`, `Expected: 3`).
+* **Actual Root Cause:** Timing-dependent test synchronization (`await new Promise((r) => setTimeout(r, 40))`) before checking `entered === 3`. When `node --test` executes 11 test files concurrently in parallel processes on Windows under heavier CPU contention (~5.9 s total run), `fetch()` TCP loopback handshakes and Express JSON body parsing for the three concurrent HTTP requests took longer than `40 ms` to reach `auditRunner`, leaving `entered === 0` when the timer fired. The production global concurrency limiter (`src/services/batchProcessor.js`) itself had no defect.
+* **Original Problematic Implementation:**
+  * `tests/batch.test.js` line 203 used `await new Promise((r) => setTimeout(r, 40))` instead of promise-based lifecycle synchronization.
+  * Sibling tests in `tests/batch.test.js` (lines 98, 234, 286) and `tests/integration.test.js` (lines 485, 519) also relied on short `10–25 ms` `setTimeout` waits.
+* **Correction Made:**
+  * Replaced arbitrary `setTimeout` waits in `tests/batch.test.js` with deterministic deferred-promise gates (`allThreeEntered`, `allSixScheduled`, `fourthStarted`, `fastCompleted`, `started`), plus `assert.ok(active <= 3)` inside `auditRunner` and assertions verifying `activeOperations === 3`, `pendingOperations === 3`, `entered === 6`, and `peakObservedConcurrency === 3`.
+  * Replaced `setTimeout(10)` / `setTimeout(80)` in `tests/integration.test.js` overload test (`503 AUDIT_QUEUE_OVERLOADED`) with deterministic `firstActive` and `secondQueued` promise gates.
+* **Repeated Verification Results:**
+  * `node --test tests/batch.test.js` (5 consecutive runs): `16/16` passed in all 5 runs (`1655.47 ms`, `918.36 ms`, `916.83 ms`, `943.17 ms`, `886.68 ms`).
+  * `npm test` (3 consecutive runs): `155/155` passed (`154` meaningful tests + `1` empty Phase 0 placeholder `tests/adversarial.test.js`) in all 3 runs (`2421.80 ms`, `2228.60 ms`, `2787.32 ms`).
+  * `npm run demo`: `20` offline calls (`PASS: 0 | FAIL: 11 | REVIEW: 9`, `0` failures, `121.54 ms`).
+* **Remaining Limitations:** The idempotency TTL expiry test (`tests/batch.test.js`) intentionally uses a `35 ms` sleep against a `20 ms` TTL (`idempotencyTtlMs: 20`) to exercise wall-clock `Date.now()` expiration without mocking global timers.
