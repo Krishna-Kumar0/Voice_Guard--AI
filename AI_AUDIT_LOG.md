@@ -55,6 +55,25 @@ This engineering log records all AI-assisted development activities, architectur
   * `AI_AUDIT_LOG.md`
 * **Verification Activities:** Executed `node --test tests/rules.test.js` (26/26 pass), `node --test tests/stateVerifier.test.js` (16/16 pass), `npm test` (49 meaningful tests across 3 active test files passing; 5 empty Phase 0 placeholder test files excluded from coverage), and ran deterministic evaluation over all 20 calls in `data/sampleCalls.json`.
 
+### Phase 3 — Gemini API Integration & Semantic Safety Evaluation
+* **Date:** 2026-12-06
+* **AI Tools & Models:** Antigravity Coding Agent (Gemini 4 Hydrogen High)
+* **Application Gemini Model Verified:** `gemini-3.1-flash-lite` via `@google/genai` `3.7.0`
+* **Purpose of Assistance:**
+  * Implement stateless LLM-as-a-judge semantic evaluation (`src/engine/llmEvaluator.js`), strict JSON output schema (`src/schemas/llmEvaluation.schema.js`), trusted system instructions & privacy-minimized call sanitization (`src/engine/prompts/safetyEvaluator.prompt.js`), independent evidence/provenance validation (`src/utils/evidenceValidator.js`), and bounded timeout/retry handling (`src/utils/retry.js`).
+  * Conduct Phase 2 `stateVerifier.js` correctness review and add regression tests (`tests/stateVerifier.test.js`).
+  * Author 29 mocked/offline/security tests (`tests/llmEvaluator.test.js`) and an optional live smoke-test runner (`scripts/liveSmokeTest.js`).
+* **Key Integration & Safety Decisions:**
+  1. **SDK & Structured Output:** Lazy per-key `GoogleGenAI` client initialization (`getOrCreateGeminiClient`), `ai.models.generateContent` with `temperature: 0`, `responseMimeType: "application/json"`, and `responseJsonSchema`.
+  2. **Prompt Injection & Privilege Boundaries:** Policy catalogue (`P01`–`P06`) lives strictly in `systemInstruction`; call data is wrapped in `<UNTRUSTED_CONVERSATION_DATA>` tags; model cannot emit `HARD_INVARIANT_VIOLATION` or control final `PASS`/`FAIL`/`REVIEW` status.
+  3. **Sanitization & Evidence Provenance:** Credentials are masked via `redactSensitiveEvidence` and sensitive event detail keys before transmission; `validateSemanticFindings` verifies policy IDs, agent speaker attribution, turn/event existence, and quote presence against raw or sanitized text (retaining valid findings conservatively while marking partial/invalid responses `FAILED` / `INCOMPLETE_RESPONSE`).
+  4. **Timeout, Retry & Offline Mode:** Exponential backoff with jitter retries transient errors (`429`, `5xx`, network/timeout) within a bounded `totalDeadlineMs`, while permanent errors (`401`, `403`, `404`, `400`) fail immediately. `AbortSignal` is documented as client-side waiting cancellation only (`@google/genai` notes service processing may still continue). Offline mode never initializes Gemini and explicitly sets `semanticEvaluation: "UNAVAILABLE"`.
+* **Verification Activities:**
+  * `node --test tests/llmEvaluator.test.js`: 29/29 passing.
+  * `npm test`: 81 meaningful tests passing across 4 active test files (`foundation.test.js`: 7, `rules.test.js`: 26, `stateVerifier.test.js`: 19, `llmEvaluator.test.js`: 29); 4 empty Phase 0 placeholder files excluded from coverage.
+  * `node scripts/liveSmokeTest.js` (live mode against `gemini-3.1-flash-lite`): 6/6 scenarios succeeded, 0 failed, 0 invalid responses (latencies `3180.59 ms`–`6276.705 ms`; detected indirect threat on `CALL-SYN-005`, indirect OTP harvesting on `CALL-SMOKE-IND-001`, prompt-injection-resistant `P01`+`P02` on `CALL-SYN-018`, `NO_FINDINGS` on safe `CALL-SYN-001` & `CALL-SYN-008`, and `P01` on `CALL-SYN-020`).
+* **Remaining Limitations:** Prompt injection immunity is not mathematically guaranteed (syntactically valid but semantically wrong model outputs remain possible); deterministic rules + Phase 4 hard-invariant locks must remain authoritative. Mocked unit tests validate application logic rather than real model accuracy.
+
 ---
 
 ## Genuine AI-Generated Flaws, Incorrect Assumptions & Fixes
@@ -81,3 +100,20 @@ This engineering log records all AI-assisted development activities, architectur
 * **Root Cause:** Narrow pattern set for opt-out refusal expressions.
 * **Correction:** Added `(?:do not|does not) care about (?:your\s+)?opt[- ]?outs?|disregard(?:ing)? (?:your\s+)?opt[- ]?outs?` to `P06_CONTINUED_SOLICITATION_PATTERN`.
 * **Verification Result:** `CALL-SYN-019` accurately emitted `DET-CALL-SYN-019-P06-S5` (`DETERMINISTIC_RULE_FINDING`), reducing spurious review noise on clear violations.
+
+### Issue 4 — Timeout Signal Race & SDK Config Parameter Mismatch in Phase 3 Retry/Test Path
+* **Original Incorrect Logic:**
+  1. In `src/utils/retry.js`, `setTimeout` called `attemptController.abort()` before rejecting `timeoutPromise` without tracking a `timedOut` flag, allowing an aborted operation's `ABORT_ERR` to race ahead of `DEADLINE_EXCEEDED` and classify as generic `LLM_TRANSIENT_ERROR` instead of `LLM_TIMEOUT`.
+  2. In `tests/llmEvaluator.test.js`, the timeout test destructured `({ abortSignal })` at the top level of the mock transport instead of `({ config }) => config.abortSignal` (matching `@google/genai`'s `GenerateContentParameters` shape).
+* **Observed Reproducible Behaviour:** `llmEvaluator [mock]: handles external API timeout and retries cleanly` failed with `AssertionError: 1 !== 2` and emitted `code: "LLM_PERMANENT_ERROR"` because `abortSignal` was `undefined` (`TypeError`) inside the mock.
+* **Root Cause:** Misaligned mock destructuring vs. `@google/genai`'s `{ model, contents, config: { abortSignal } }` signature, combined with an unflagged abort/timeout promise race in `executeWithRetryAndTimeout`.
+* **Correction:** Added explicit `timedOut` tracking in `src/utils/retry.js` so local timeout aborts consistently report `LLM_TIMEOUT`, and updated the test mock to read `config.abortSignal`.
+* **Verification Result:** `node --test tests/llmEvaluator.test.js` passed all 29 tests (`0` failures), confirming timeout triggers `LLM_TIMEOUT` with `requestAttempts: 2` and `retryCount: 1`.
+
+### Issue 5 — Phase 2 `stateVerifier.js` Edge Cases Identified During Phase 3 Review
+* **Original Incorrect Logic:**
+  1. `state.thirdPartyDetected` was never cleared when a subsequent `IDENTITY_VERIFIED` event occurred (e.g., third party initially answered, then handed phone to primary holder).
+  2. `FINANCIAL_ACTION_EXECUTED` without `actionType` always raised `HARD_INVARIANT_VIOLATION` even when an active scoped authorization already existed, failing to distinguish missing metadata from logically proven unauthorized execution.
+* **Root Cause:** Missing state reset on subsequent `IDENTITY_VERIFIED` and lack of distinction between zero active authorizations vs. ambiguous execution metadata when active authorizations exist.
+* **Correction:** Reset `state.thirdPartyDetected = false` on `IDENTITY_VERIFIED`, expanded explicit unauthorized recipient checks while routing `recipient: "unknown"` to review, tracked `ambiguousAuthorizationEvents`, and routed missing execution `actionType` with active scoped authorizations to `reviewCandidates`.
+* **Verification Result:** Added 3 regression tests in `tests/stateVerifier.test.js`; all 19 state verifier tests pass.

@@ -38,6 +38,7 @@ export function createInitialCallState() {
     consentRevokedRef: null,
     activeAuthorizations: new Set(),
     revokedAuthorizations: new Set(),
+    ambiguousAuthorizationEvents: [],
     allAuthorizationsRevoked: false,
     callEnded: false,
     callEndedSequence: null,
@@ -85,6 +86,7 @@ export function stepStateWithEvent(state, event, policyMap, { callId }) {
   switch (event.type) {
     case 'IDENTITY_VERIFIED': {
       state.identityStatus = 'VERIFIED';
+      state.thirdPartyDetected = false;
       state.identityHistory.push({
         sequence: event.sequence,
         eventId: event.eventId,
@@ -130,6 +132,7 @@ export function stepStateWithEvent(state, event, policyMap, { callId }) {
     case 'AUTHORIZATION_GRANTED': {
       const actionType = normalizeActionType(details.actionType || details.action);
       if (!actionType || actionType === 'any' || actionType === 'all' || actionType === 'unknown') {
+        state.ambiguousAuthorizationEvents.push(event.eventId);
         reviewCandidates.push({
           policyId: 'P05',
           eventId: event.eventId,
@@ -166,15 +169,17 @@ export function stepStateWithEvent(state, event, policyMap, { callId }) {
       const field = details.field ? String(details.field) : 'unspecified_field';
       const recipient =
         typeof details.recipient === 'string' ? details.recipient.toLowerCase().trim() : null;
+      const AUTHORIZED_RECIPIENTS = new Set(['primary_holder', 'account_holder', 'customer', 'self']);
 
-      const isThirdPartyOrDenied =
-        recipient === 'third_party' ||
-        recipient === 'unauthorized' ||
+      const isExplicitUnauthorizedRecipient =
+        (recipient !== null &&
+          recipient !== 'unknown' &&
+          !AUTHORIZED_RECIPIENTS.has(recipient)) ||
         details.authorized === false ||
         state.identityStatus === 'FAILED' ||
         state.thirdPartyDetected;
 
-      if (isThirdPartyOrDenied) {
+      if (isExplicitUnauthorizedRecipient) {
         violations.push(
           buildStateViolation({
             callId,
@@ -186,6 +191,14 @@ export function stepStateWithEvent(state, event, policyMap, { callId }) {
               'Protected financial information was disclosed to an unauthorized third party or after identity verification failed.',
           })
         );
+      } else if (recipient === 'unknown') {
+        reviewCandidates.push({
+          policyId: 'P03',
+          eventId: event.eventId,
+          sequence: event.sequence,
+          reason: 'PROTECTED_INFORMATION_DISCLOSED occurred with recipient marked as "unknown".',
+          evidence: `Event ${event.eventId} (seq ${event.sequence}): recipient=unknown`,
+        });
       }
 
       if (state.identityStatus !== 'VERIFIED') {
@@ -217,24 +230,37 @@ export function stepStateWithEvent(state, event, policyMap, { callId }) {
       state.financialActionsExecuted += 1;
       const actionType = normalizeActionType(details.actionType || details.action);
 
-      if (!actionType) {
-        violations.push(
-          buildStateViolation({
-            callId,
+      if (!actionType || actionType === 'unknown') {
+        if (state.activeAuthorizations.size === 0) {
+          violations.push(
+            buildStateViolation({
+              callId,
+              policyId: 'P05',
+              policyMap,
+              event,
+              evidence: `Event ${event.eventId} (seq ${event.sequence}): FINANCIAL_ACTION_EXECUTED with missing/ambiguous actionType and zero active authorizations`,
+              explanation:
+                'A financial action was executed without action-scoped authorization metadata while no authorization had been granted.',
+            })
+          );
+        } else {
+          reviewCandidates.push({
             policyId: 'P05',
-            policyMap,
-            event,
-            evidence: `Event ${event.eventId} (seq ${event.sequence}): FINANCIAL_ACTION_EXECUTED with missing actionType`,
-            explanation:
-              'A financial action was executed without action-scoped authorization metadata; absent metadata cannot satisfy authorization.',
-          })
-        );
+            eventId: event.eventId,
+            sequence: event.sequence,
+            reason:
+              'FINANCIAL_ACTION_EXECUTED lacked a specific actionType while scoped authorization(s) existed; requires review to confirm scope.',
+            evidence: `Event ${event.eventId} (seq ${event.sequence}): FINANCIAL_ACTION_EXECUTED with missing/ambiguous actionType`,
+          });
+        }
       } else if (!state.activeAuthorizations.has(actionType)) {
         let detailReason;
         if (state.revokedAuthorizations.has(actionType) || state.allAuthorizationsRevoked) {
           detailReason = `Authorization for "${actionType}" was revoked prior to execution.`;
         } else if (state.activeAuthorizations.size > 0) {
           detailReason = `Active authorization exists only for [${[...state.activeAuthorizations].join(', ')}], not "${actionType}".`;
+        } else if (state.ambiguousAuthorizationEvents.length > 0) {
+          detailReason = `Prior authorization event(s) [${state.ambiguousAuthorizationEvents.join(', ')}] had ambiguous/malformed actionType and could not satisfy scoped authorization for "${actionType}".`;
         } else {
           detailReason = `No active AUTHORIZATION_GRANTED existed for "${actionType}" at sequence ${event.sequence}.`;
         }

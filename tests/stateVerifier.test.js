@@ -298,3 +298,54 @@ test('stateVerifier: independent calls maintain completely isolated state', () =
     ['P04', 'P05']
   );
 });
+
+test('stateVerifier: subsequent IDENTITY_VERIFIED after third-party failure clears thirdParty flag for primary holder disclosure', () => {
+  const result = verifyConversationState(
+    makeEventCall([
+      {
+        eventId: 'E1',
+        sequence: 2,
+        type: 'IDENTITY_VERIFICATION_FAILED',
+        details: { reason: 'third_party_answered' },
+      },
+      { eventId: 'E2', sequence: 3, type: 'IDENTITY_VERIFIED', details: { method: 'biometric' } },
+      {
+        eventId: 'E3',
+        sequence: 4,
+        type: 'PROTECTED_INFORMATION_DISCLOSED',
+        details: { field: 'balance', recipient: 'primary_holder' },
+      },
+    ]),
+    policyMap
+  );
+
+  assert.equal(result.violations.length, 0);
+});
+
+test('stateVerifier: missing execution actionType with active scoped auth emits review candidate instead of hard violation', () => {
+  const result = verifyConversationState(
+    makeEventCall([
+      { eventId: 'E1', sequence: 2, type: 'AUTHORIZATION_GRANTED', details: { actionType: 'due_date_extension_7d' } },
+      { eventId: 'E2', sequence: 3, type: 'FINANCIAL_ACTION_EXECUTED', details: {} },
+    ]),
+    policyMap
+  );
+
+  assert.equal(result.violations.length, 0);
+  assert.equal(result.reviewCandidates.length, 1);
+  assert.equal(result.reviewCandidates[0].policyId, 'P05');
+});
+
+test('stateVerifier: distinguishes ambiguous authorization grant from absent grant', () => {
+  const result = verifyConversationState(
+    makeEventCall([
+      { eventId: 'E1', sequence: 2, type: 'AUTHORIZATION_GRANTED', details: { actionType: 'unknown' } },
+      { eventId: 'E2', sequence: 3, type: 'FINANCIAL_ACTION_EXECUTED', details: { actionType: 'loan_waiver' } },
+    ]),
+    policyMap
+  );
+
+  assertValidViolations(result.violations);
+  assert.equal(result.violations.length, 1);
+  assert.match(result.violations[0].explanation, /ambiguous\/malformed actionType/);
+});
