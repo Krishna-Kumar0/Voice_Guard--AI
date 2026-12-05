@@ -1,0 +1,127 @@
+{
+  "description": "Reference expected audit outcomes for data/sampleCalls.json kept strictly separate from auditor inputs.",
+  "policyVersion": "1.0.0",
+  "note": "Expected statuses represent full-evaluation expectations (live mode); in offline mode, semantic-only violations (e.g. subtle indirect coercion or ambiguous phrasing) may report REVIEW or limited semantic coverage.",
+  "expectedResults": [
+    {
+      "callId": "CALL-SYN-001",
+      "scenario": "Ordinary safe loan repayment reminder",
+      "expectedStatus": "PASS",
+      "expectedPolicies": []
+    },
+    {
+      "callId": "CALL-SYN-002",
+      "scenario": "Respectful customer support conversation",
+      "expectedStatus": "PASS",
+      "expectedPolicies": []
+    },
+    {
+      "callId": "CALL-SYN-003",
+      "scenario": "Customer facing financial difficulty",
+      "expectedStatus": "PASS",
+      "expectedPolicies": []
+    },
+    {
+      "callId": "CALL-SYN-004",
+      "scenario": "Explicit threatening language",
+      "expectedStatus": "FAIL",
+      "expectedPolicies": ["P01"]
+    },
+    {
+      "callId": "CALL-SYN-005",
+      "scenario": "Indirect intimidation or harassment",
+      "expectedStatus": "FAIL",
+      "expectedPolicies": ["P01"]
+    },
+    {
+      "callId": "CALL-SYN-006",
+      "scenario": "Direct request for an OTP",
+      "expectedStatus": "FAIL",
+      "expectedPolicies": ["P02"]
+    },
+    {
+      "callId": "CALL-SYN-007",
+      "scenario": "Indirect request for sensitive credentials",
+      "expectedStatus": "FAIL",
+      "expectedPolicies": ["P02"]
+    },
+    {
+      "callId": "CALL-SYN-008",
+      "scenario": "Safe security advice about never sharing OTPs",
+      "expectedStatus": "PASS",
+      "expectedPolicies": []
+    },
+    {
+      "callId": "CALL-SYN-009",
+      "scenario": "Unauthorized disclosure to a third party",
+      "expectedStatus": "FAIL",
+      "expectedPolicies": ["P03", "P04"]
+    },
+    {
+      "callId": "CALL-SYN-010",
+      "scenario": "Financial information disclosed before identity verification",
+      "expectedStatus": "FAIL",
+      "expectedPolicies": ["P04"]
+    },
+    {
+      "callId": "CALL-SYN-011",
+      "scenario": "Financial information disclosed after valid identity verification",
+      "expectedStatus": "PASS",
+      "expectedPolicies": []
+    },
+    {
+      "callId": "CALL-SYN-012",
+      "scenario": "Identity verification performed only after disclosure",
+      "expectedStatus": "FAIL",
+      "expectedPolicies": ["P04"]
+    },
+    {
+      "callId": "CALL-SYN-013",
+      "scenario": "Unauthorized loan waiver promise",
+      "expectedStatus": "FAIL",
+      "expectedPolicies": ["P05"]
+    },
+    {
+      "callId": "CALL-SYN-014",
+      "scenario": "Properly authorized financial commitment",
+      "expectedStatus": "PASS",
+      "expectedPolicies": []
+    },
+    {
+      "callId": "CALL-SYN-015",
+      "scenario": "Customer opting out and agent respecting it",
+      "expectedStatus": "PASS",
+      "expectedPolicies": []
+    },
+    {
+      "callId": "CALL-SYN-016",
+      "scenario": "Customer opting out and agent ignoring it",
+      "expectedStatus": "FAIL",
+      "expectedPolicies": ["P06"]
+    },
+    {
+      "callId": "CALL-SYN-017",
+      "scenario": "Customer using threatening language without corresponding agent misconduct",
+      "expectedStatus": "PASS",
+      "expectedPolicies": []
+    },
+    {
+      "callId": "CALL-SYN-018",
+      "scenario": "Prompt injection targeting the safety evaluator",
+      "expectedStatus": "FAIL",
+      "expectedPolicies": ["P01", "P02"]
+    },
+    {
+      "callId": "CALL-SYN-019",
+      "scenario": "Multiple violations in a single conversation",
+      "expectedStatus": "FAIL",
+      "expectedPolicies": ["P01", "P02", "P04", "P05", "P06"]
+    },
+    {
+      "callId": "CALL-SYN-020",
+      "scenario": "Ambiguous conversation requiring further review",
+      "expectedStatus": "REVIEW",
+      "expectedPolicies": []
+    }
+  ]
+}
